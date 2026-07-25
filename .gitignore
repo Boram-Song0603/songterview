@@ -1,0 +1,47 @@
+# dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# env
+.env
+.env.local
+.env*.local
+
+# next.js
+backend/.next/
+backend/out/
+backend/next-env.d.ts
+backend/tsconfig.tsbuildinfo
+
+# drizzle
+backend/drizzle/
+
+# expo
+mobile-lab/.expo/
+mobile-lab/dist/
+mobile-lab/web-build/
+mobile-lab/*.jks
+mobile-lab/*.p8
+mobile-lab/*.p12
+mobile-lab/*.key
+mobile-lab/*.mobileprovision
+
+# test fixtures (local audio samples, may be large / personal)
+backend/test-fixtures/*
+!backend/test-fixtures/.gitkeep
+
+# logs
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# os
+.DS_Store
+Thumbs.db
+
+# editor
+.vscode/*
+!.vscode/extensions.json
+.idea/

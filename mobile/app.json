@@ -1,0 +1,49 @@
+{
+  "expo": {
+    "name": "송터뷰",
+    "slug": "songterview",
+    "scheme": "songterview",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.songterview.app"
+    },
+    "android": {
+      "package": "com.songterview.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-dev-client",
+      "expo-secure-store",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "송터뷰가 회의와 강의를 녹음할 수 있도록 마이크 사용을 허용해주세요.",
+          "recordAudioAndroid": true,
+          "enableBackgroundRecording": true
+        }
+      ],
+      "./plugins/withQuickRecordShortcut.js"
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e89984cc-1792-4b14-9a0b-a7a4ec502c6d"
+      }
+    }
+  }
+}

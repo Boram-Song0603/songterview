@@ -29,7 +29,13 @@ const TOKEN_KEY = "songterview.devAccessToken";
 const MODE_KEY = "songterview.dataSource";
 const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = { requireAuthentication: false };
 
-let state: DevAuthState = { mode: "mock", token: "", hydrated: false, persistError: null };
+/**
+ * __DEV__가 아닌 빌드(Preview/Production release JS)에서는 데이터 소스 전환 UI 자체가
+ * settings.tsx에서 렌더링되지 않으므로(요구사항: 데이터 소스 전환은 __DEV__ 전용), mode를
+ * 처음부터 "production"으로 고정한다 — 그 결과 이 상태를 읽는 모든 화면/훅(recording, upload,
+ * quick-record, notes repository 등)이 별도 수정 없이 항상 Production을 사용하게 된다.
+ */
+let state: DevAuthState = { mode: __DEV__ ? "mock" : "production", token: "", hydrated: false, persistError: null };
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -82,7 +88,8 @@ export async function hydrateDevAuthState(): Promise<void> {
     ]);
     setState({
       token: storedToken ? sanitizeToken(storedToken) : "",
-      mode: isDataSourceMode(storedMode) ? storedMode : "mock",
+      // __DEV__가 아니면 저장된 값과 무관하게 항상 production — 위 초기 state와 동일한 이유.
+      mode: __DEV__ ? (isDataSourceMode(storedMode) ? storedMode : "mock") : "production",
       hydrated: true,
       persistError: null,
     });
@@ -96,6 +103,9 @@ export async function hydrateDevAuthState(): Promise<void> {
 }
 
 export function setDataSourceMode(mode: DataSourceMode): void {
+  // 데이터 소스 전환 UI는 __DEV__ 빌드에서만 렌더링되지만, 상태 계층에서도 한 번 더 막아
+  // Preview/Production 빌드에서는 어떤 경로로도 Mock으로 전환될 수 없게 한다.
+  if (!__DEV__) return;
   setState({ mode, persistError: null });
   SecureStore.setItemAsync(MODE_KEY, mode, SECURE_STORE_OPTIONS).catch(() => {
     setState({ persistError: "데이터 소스 설정을 기기에 저장하지 못했어요." });

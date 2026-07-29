@@ -4,11 +4,12 @@
  * 토큰)을 넣지 않는다).
  *
  * 개발용 인증값(Device Access Token)은 이 파일에도, 다른 어떤 모바일 코드/파일/AsyncStorage
- * 에도 저장하지 않는다. 개발 조회 검증(이번 단계에서 연결한 Mock/Production 데이터 소스 전환)은
- * 설정 화면(__DEV__ 전용 개발자 도구)에서 입력한 값을 `src/state/dev-auth-store.ts`의 메모리
- * 상태로만 보관하며, 앱 재시작·개발 서버 재연결 시 사라진다. 정식 배포 전에는 이 메모리 토큰
- * 방식 자체를 Firebase App Check / Play Integrity 같은 서버 검증 방식으로 교체할 예정이다
- * (docs/DECISIONS.md 참고).
+ * 에도 저장하지 않는다 — `src/state/dev-auth-store.ts`가 SecureStore에만 저장/복원한다.
+ * 데이터 소스(Mock/Production) 전환 UI는 항상 __DEV__ 빌드에서만 노출된다(__DEV__가 아닌
+ * 빌드는 mode가 "production"으로 고정된다). 토큰 입력 UI는 __DEV__ 빌드이거나
+ * EXPO_PUBLIC_ENABLE_TOKEN_SETTINGS 플래그가 켜진 빌드(예: Preview)에서 노출된다. 정식 배포
+ * 전에는 이 토큰 방식 자체를 Firebase App Check / Play Integrity 같은 서버 검증 방식으로
+ * 교체할 예정이다(docs/DECISIONS.md 참고).
  */
 export const DEFAULT_API_BASE_URL = "https://songterview-backend.vercel.app";
 

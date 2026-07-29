@@ -268,6 +268,32 @@ export default function SettingsScreen() {
         </View>
       ) : null}
 
+      {/*
+       * 기기 접근 토큰 입력·저장·삭제 UI는 데이터 소스 전환 UI와 별개 조건으로 노출한다.
+       * __DEV__ 빌드는 위 "개발자 도구 — 데이터 소스" 블록에 이미 TokenSection이 포함돼
+       * 있으므로 여기서는 렌더링하지 않는다(중복 방지). __DEV__가 아닌 빌드(Preview 등)에서는
+       * EXPO_PUBLIC_ENABLE_TOKEN_SETTINGS 플래그가 켜져 있을 때만 노출한다 — 이 빌드들은 mode가
+       * 항상 "production"으로 고정돼 있으므로(dev-auth-store.ts) 토큰 입력이 유일한 설정 항목이다.
+       */}
+      {!__DEV__ && process.env.EXPO_PUBLIC_ENABLE_TOKEN_SETTINGS === "true" ? (
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { color: colors.text }]}>백엔드 인증 — 기기 접근 토큰</Text>
+          {!hydrated ? (
+            <View style={styles.hydratingRow}>
+              <ActivityIndicator color={colors.primary} />
+              <Text style={[styles.hint, { color: colors.textMuted }]}>저장된 인증값을 불러오는 중…</Text>
+            </View>
+          ) : (
+            <>
+              <TokenSection hasToken={Boolean(token)} />
+              {persistError ? (
+                <Text style={[styles.hint, { color: colors.danger, marginTop: 4 }]}>{persistError}</Text>
+              ) : null}
+            </>
+          )}
+        </View>
+      ) : null}
+
       {/* 개발자 도구는 실제 배포 빌드에서는 노출되지 않아야 하므로 __DEV__일 때만 렌더링한다. */}
       {__DEV__ ? (
         <View style={styles.section}>

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { usePathname, useLocalSearchParams, useRouter } from "expo-router";
+import * as Linking from "expo-linking";
 import { generateQuickStartRequestId } from "../../src/services/note-id";
 import { parseAutoStart, QUICK_RECORD_DEFAULT_TYPE, shouldConsumeAutoStartRequest } from "../../src/services/quick-record";
 import { isRecordingSessionActive } from "../../src/state/recording-session";
@@ -16,6 +17,7 @@ import { isRecordingSessionActive } from "../../src/state/recording-session";
  */
 export default function RecordGatewayScreen() {
   const router = useRouter();
+  const pathname = usePathname();
   const params = useLocalSearchParams<{ autostart?: string }>();
   const handledRef = useRef(false);
 
@@ -25,6 +27,24 @@ export default function RecordGatewayScreen() {
     // 안전하게 둔다).
     if (handledRef.current) return;
     handledRef.current = true;
+
+    // 잠금화면 해제 후 자동 녹음 실패 진단용 — initial URL "존재 여부"만 boolean으로 남긴다
+    // (URL 문자열 자체에는 secret이 없지만, 요구사항에 따라 값 자체는 로그에 남기지 않는다).
+    // Expo Router 자신도 내부적으로 같은 값을 읽어 라우팅하므로, 여기서 한 번 더 읽어도 그
+    // 처리에 영향을 주지 않는다(소비되는 큐가 아니라 프로세스를 시작시킨 값의 단순 조회).
+    if (__DEV__) {
+      Linking.getInitialURL()
+        .then((initialUrl) => {
+          console.log("[quick-record] gateway 진입", {
+            pathname,
+            hasInitialUrl: initialUrl !== null,
+            autostartParam: params.autostart ?? null,
+          });
+        })
+        .catch(() => {
+          // 진단 로그 실패가 실제 흐름에 영향을 주면 안 된다.
+        });
+    }
 
     const leaveWithoutDisturbing = () => {
       if (router.canGoBack()) {
@@ -38,6 +58,7 @@ export default function RecordGatewayScreen() {
     // 녹음 상태 무엇도 새로 만들거나 덮어쓰지 않고, 그 화면이 계속 앞에 보이도록 그대로
     // 돌아간다.
     if (isRecordingSessionActive()) {
+      if (__DEV__) console.log("[quick-record] 이미 진행 중인 세션 있음 — gateway 무시");
       leaveWithoutDisturbing();
       return;
     }
@@ -48,8 +69,14 @@ export default function RecordGatewayScreen() {
     // "녹음 화면만 열기"일 뿐이라 매번 그대로 처리해도 안전하다 — 동일 URL을 나중에 다시 열면
     // 새로운 정상 요청으로 허용한다(영구 차단 아님).
     if (autostart && !shouldConsumeAutoStartRequest()) {
+      if (__DEV__) console.log("[quick-record] dedupe로 무시됨(중복 전달)");
       leaveWithoutDisturbing();
       return;
+    }
+
+    const quickStartRequestId = generateQuickStartRequestId();
+    if (__DEV__) {
+      console.log("[quick-record] active 화면으로 전달", { autostart, requestId: quickStartRequestId });
     }
 
     // 외부 URL의 autostart 외 파라미터(type, token, dataSource, noteId 등)는 절대 읽지 않는다
@@ -58,10 +85,11 @@ export default function RecordGatewayScreen() {
       pathname: "/record/active",
       params: {
         type: QUICK_RECORD_DEFAULT_TYPE,
-        quickStartRequestId: generateQuickStartRequestId(),
+        quickStartRequestId,
         autostart: autostart ? "true" : "false",
       },
     });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- pathname은 진단 로그 전용이며 이 effect의 실제 분기 로직에 영향을 주지 않는다
   }, [params.autostart, router]);
 
   return null;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { ActivityIndicator, Alert, BackHandler, Linking, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, BackHandler, Linking, StyleSheet, Text, View } from "react-native";
+import type { AppStateStatus } from "react-native";
 import { EmptyState } from "../../src/components/EmptyState";
 import { ErrorState } from "../../src/components/ErrorState";
 import { PrimaryButton } from "../../src/components/PrimaryButton";
@@ -11,7 +12,11 @@ import { ensureRecordingPermissions, prepareRecordingIfPermitted } from "../../s
 import { triggerRecordingStartHaptic } from "../../src/services/haptics";
 import { generateNoteId } from "../../src/services/note-id";
 import { isQuickAutoStartRequest } from "../../src/services/quick-record";
-import { runQuickRecordAutoStart } from "../../src/services/quick-record-auto-start";
+import {
+  createPendingQuickStart,
+  runQuickRecordAutoStart,
+  type PendingQuickStartController,
+} from "../../src/services/quick-record-auto-start";
 import { markRecordingSessionActive, markRecordingSessionEnded } from "../../src/state/recording-session";
 import { useDevAuthState } from "../../src/state/dev-auth-store";
 import { useThemeColors } from "../../src/theme/useThemeColors";
@@ -49,11 +54,31 @@ export default function RecordActiveScreen() {
   const [isStopping, setIsStopping] = useState(false);
   const [isNavigatingToUpload, setIsNavigatingToUpload] = useState(false);
   const startedRef = useRef(false);
-  const quickStartHandledRef = useRef(false);
   const isMountedRef = useRef(true);
   const autoStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteIdRef = useRef<string | null>(null);
   const recordedAtRef = useRef<string | null>(null);
+
+  // 빠른 녹음 자동 시작이 "잠금화면 해제 후 실제 foreground"인 시점까지 안전하게 기다리기 위한
+  // 최신값 ref들. 감사 결과 — 기존 코드는 hydration만 끝나면 AppState를 확인하지 않고 바로
+  // 시도했고, 한 번 시도(quickStartHandledRef=true)한 뒤에는 실패해도 재시도하지 않았다. 이
+  // ref들은 pendingQuickStartRef의 콜백이 effect 재실행 없이도 항상 최신 값을 읽게 해준다.
+  const hydratedRef = useRef(hydrated);
+  const statusRef = useRef(status);
+  const modeRef = useRef(mode);
+  const tokenRef = useRef(token);
+  const appStateRef = useRef<AppStateStatus>(AppState.currentState);
+  const pendingQuickStartRef = useRef<PendingQuickStartController | null>(null);
+
+  // 렌더 중에는 ref.current를 갱신하지 않는다(react-hooks/refs) — 매 렌더 이후 최신값으로
+  // 동기화한다. 이 ref들은 pendingQuickStartRef의 콜백이 effect 재실행 없이도 항상 최신
+  // hydrated/status/mode/token을 읽게 해준다.
+  useEffect(() => {
+    hydratedRef.current = hydrated;
+    statusRef.current = status;
+    modeRef.current = mode;
+    tokenRef.current = token;
+  });
 
   const beginRecording = async () => {
     noteIdRef.current = generateNoteId();
@@ -117,15 +142,27 @@ export default function RecordActiveScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- beginRecording은 start 참조만 캡처하며 매 렌더 재생성돼도 무방
   }, [mode, start, isQuickAutoStart]);
 
-  // 빠른 녹음 자동 시작(요구사항 5번) — hydration이 끝날 때까지는 시도하지 않고, 끝나면 이
-  // effect가 다시 실행되어 이어간다(quickStartHandledRef로 이 마운트에서 실제 시도는 한 번만).
+  // 빠른 녹음 자동 시작(요구사항 5번) — 요청을 받자마자 "처리 완료"로 표시하지 않는다. 실제로
+  // AppState가 active(잠금화면 해제 후 foreground)이고 hydration·recorder idle 상태가 모두
+  // 준비됐을 때만 시도하며, 아직 준비되지 않았으면 pending을 유지하다가 아래 AppState 리스너가
+  // active 전환 시 다시 시도한다(잠금화면 해제 후 자동 녹음이 시작되지 않던 문제 감사 결과 반영 —
+  // 기존에는 hydration만 끝나면 AppState를 확인하지 않고 바로 시도했고, 한 번 시도한 뒤에는
+  // 실패해도 재시도하지 않았다).
   useEffect(() => {
     if (!isQuickAutoStart) return;
-    if (!hydrated) return;
-    if (quickStartHandledRef.current) return;
-    quickStartHandledRef.current = true;
+
+    if (pendingQuickStartRef.current) {
+      // 이미 만든 controller가 있다(hydrated가 나중에 true가 돼 이 effect가 다시 실행된 경우) —
+      // 새로 만들지 않고 그대로 다시 시도한다.
+      pendingQuickStartRef.current.attempt();
+      return;
+    }
 
     const requestIdAtStart = quickStartRequestId;
+    if (__DEV__) {
+      console.log("[quick-record] 요청 수신 — pending", { requestId: requestIdAtStart });
+    }
+
     const wait = (ms: number) =>
       new Promise<void>((resolve) => {
         autoStartTimerRef.current = setTimeout(() => {
@@ -134,31 +171,63 @@ export default function RecordActiveScreen() {
         }, ms);
       });
 
-    runQuickRecordAutoStart({
-      mode,
-      token,
-      wait,
-      isStillValid: () =>
-        isMountedRef.current && quickStartRequestId === requestIdAtStart && status === "idle",
-      ensurePermissions: ensureRecordingPermissions,
-      start: beginRecording,
-      triggerHaptic: triggerRecordingStartHaptic,
-    })
-      .then((outcome) => {
+    const controller = createPendingQuickStart({
+      isReady: () =>
+        isMountedRef.current &&
+        hydratedRef.current &&
+        appStateRef.current === "active" &&
+        statusRef.current === "idle" &&
+        quickStartRequestId === requestIdAtStart,
+      run: () => {
+        if (__DEV__) {
+          console.log("[quick-record] 시도 시작", {
+            requestId: requestIdAtStart,
+            appState: appStateRef.current,
+            hydrated: hydratedRef.current,
+          });
+        }
+        return runQuickRecordAutoStart({
+          mode: modeRef.current,
+          token: tokenRef.current,
+          wait,
+          isStillValid: () =>
+            isMountedRef.current &&
+            quickStartRequestId === requestIdAtStart &&
+            statusRef.current === "idle" &&
+            appStateRef.current === "active",
+          ensurePermissions: ensureRecordingPermissions,
+          start: beginRecording,
+          triggerHaptic: triggerRecordingStartHaptic,
+        });
+      },
+      onOutcome: (outcome) => {
         if (!isMountedRef.current) return;
+        if (outcome.kind === "completed") {
+          // beginRecording()이 이미 phase를 "recording"으로 바꿨다 — 추가로 할 일 없음.
+          if (__DEV__) console.log("[quick-record] 녹음 시작 완료(consumed)", { requestId: requestIdAtStart });
+          return;
+        }
         if (outcome.kind === "denied") {
+          if (__DEV__) {
+            console.log("[quick-record] 권한 거부로 종료", { requestId: requestIdAtStart, reason: outcome.reason });
+          }
           setPhase(
             outcome.reason === "notification" ? "permission-denied-notification" : "permission-denied-microphone"
           );
-        } else if (outcome.kind === "auth-missing") {
-          setPhase("auth-missing");
+          return;
         }
-        // "started"는 beginRecording()이 이미 phase를 "recording"으로 바꿨고, "cancelled"는
-        // 화면을 벗어났거나 상태가 바뀐 경우라 추가로 할 일이 없다.
-      })
-      .catch(() => {
-        if (isMountedRef.current) setPhase("start-error");
-      });
+        if (outcome.kind === "auth-missing") {
+          if (__DEV__) console.log("[quick-record] 인증값 없음으로 종료", { requestId: requestIdAtStart });
+          setPhase("auth-missing");
+          return;
+        }
+        if (__DEV__) console.log("[quick-record] 오류로 종료", { requestId: requestIdAtStart });
+        setPhase("start-error");
+      },
+    });
+
+    pendingQuickStartRef.current = controller;
+    controller.attempt();
 
     return () => {
       if (autoStartTimerRef.current) {
@@ -166,10 +235,26 @@ export default function RecordActiveScreen() {
         autoStartTimerRef.current = null;
       }
     };
-    // mode/token/status/quickStartRequestId/beginRecording은 quickStartHandledRef 가드로 이
-    // 마운트에서 최초 1회만 실제로 쓰인다 — hydrated 변화만 재시도를 유도해야 하므로 의도적으로 뺐다.
+    // mode/token/status는 modeRef/tokenRef/statusRef로 항상 최신값을 읽으므로 의존성에 넣지
+    // 않는다 — hydrated 변화만 재시도를 유도하면 된다(AppState 변화는 아래 별도 effect가 담당).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isQuickAutoStart, hydrated]);
+
+  // AppState가 active로 바뀌면(잠금화면 해제 등으로 실제 foreground가 됨) pending 중인 빠른
+  // 녹음 요청을 다시 시도한다. 이미 completed/denied로 끝난 요청은 controller 내부에서 무시된다.
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (next) => {
+      const prev = appStateRef.current;
+      appStateRef.current = next;
+      if (__DEV__ && prev !== next) {
+        console.log("[quick-record] AppState 변경", { prev, next });
+      }
+      if (prev !== "active" && next === "active") {
+        pendingQuickStartRef.current?.attempt();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   const confirmStop = async () => {
     if (isStopping) return; // 연속 탭 방지

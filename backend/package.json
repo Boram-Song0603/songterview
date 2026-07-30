@@ -16,6 +16,7 @@
     "verify:openai": "node --env-file=.env.local --import tsx scripts/verify-openai.ts",
     "verify:openai-models": "node --env-file=.env.local --import tsx scripts/list-openai-models.ts",
     "verify:openai-summarize": "node --env-file=.env.local --import tsx scripts/verify-openai-summarize.ts",
+    "verify:diarization": "node --env-file=.env.local --import tsx scripts/verify-diarization.ts",
     "verify:notion": "node --env-file=.env.local --import tsx scripts/verify-notion.ts",
     "verify:r2": "node --env-file=.env.local --import tsx scripts/verify-r2.ts",
     "verify:db": "node --env-file=.env.local --import tsx scripts/verify-db.ts",

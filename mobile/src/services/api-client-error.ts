@@ -9,6 +9,7 @@ export type ApiClientErrorCode =
   | "AUTH_MISSING"
   | "AUTH_INVALID"
   | "NOT_FOUND"
+  | "CONFLICT"
   | "NETWORK"
   | "TIMEOUT"
   | "SERVER"

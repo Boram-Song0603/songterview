@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import { useLocalSearchParams } from "expo-router";
-import { ActivityIndicator, Linking, StyleSheet, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { ActivityIndicator, Alert, Linking, StyleSheet, Text, View } from "react-native";
 import { EmptyState } from "../../src/components/EmptyState";
 import { ErrorState } from "../../src/components/ErrorState";
 import { PrimaryButton } from "../../src/components/PrimaryButton";
@@ -45,11 +45,13 @@ type DetailState =
 
 export default function NoteDetailScreen() {
   const colors = useThemeColors();
+  const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const notesRepository = useActiveNotesRepository();
   const { hydrated } = useDevAuthState();
   const [state, setState] = useState<DetailState>({ kind: "loading" });
   const [showFullTranscript, setShowFullTranscript] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const load = useCallback(() => {
     // setState를 effect 안에서 동기적으로 호출하지 않도록(react-hooks/set-state-in-effect) 다음
@@ -110,6 +112,27 @@ export default function NoteDetailScreen() {
     } catch {
       // 목업 URL이라 실제 기기에서 열리지 않을 수 있다 — 조용히 무시한다.
     }
+  };
+
+  /** backend DELETE API만 호출한다 — R2/Notion은 모바일에서 직접 건드리지 않는다. */
+  const handleDelete = async () => {
+    if (isDeleting) return; // 연속 탭 방지
+    setIsDeleting(true);
+    try {
+      await notesRepository.remove(note.id);
+      router.replace("/notes");
+    } catch (err) {
+      setIsDeleting(false);
+      const description = describeRepositoryError(err);
+      Alert.alert(description.title, description.description);
+    }
+  };
+
+  const askDeleteConfirmation = () => {
+    Alert.alert("회의록 삭제", "이 회의록과 음성, 전사문을 삭제합니다. 삭제 후 복구할 수 없습니다.", [
+      { text: "취소", style: "cancel" },
+      { text: "삭제", style: "destructive", onPress: handleDelete },
+    ]);
   };
 
   const hasTranscript = note.transcript.trim().length > 0;
@@ -207,6 +230,18 @@ export default function NoteDetailScreen() {
           disabled={!note.notionUrl}
         />
       </View>
+
+      {note.status === "done" || note.status === "error" ? (
+        <View style={styles.deleteSection}>
+          <PrimaryButton
+            label="회의록 삭제"
+            onPress={askDeleteConfirmation}
+            variant="danger"
+            loading={isDeleting}
+            disabled={isDeleting}
+          />
+        </View>
+      ) : null}
     </ScreenContainer>
   );
 }
@@ -244,4 +279,5 @@ const styles = StyleSheet.create({
   actionTask: { fontSize: 14, lineHeight: 20 },
   actionSub: { fontSize: 12, marginLeft: 12 },
   notionSection: { marginTop: 8, marginBottom: 32 },
+  deleteSection: { marginBottom: 32 },
 });

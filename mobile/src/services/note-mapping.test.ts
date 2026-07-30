@@ -10,6 +10,7 @@ function fixturePublicNote(overrides: Partial<Record<string, unknown>> = {}) {
     keyPoints: ["포인트1"],
     actionItems: [{ task: "할 일", owner: null, dueDate: null }],
     contentType: "meeting",
+    durationSeconds: 125,
     notionUrl: "https://notion.so/abc",
     error: null,
     createdAt: "2026-07-25T01:00:00.000Z",
@@ -68,11 +69,20 @@ describe("mapApiNoteToSummary", () => {
     expect(mapApiNoteToSummary(note).contentType).toBe("other");
   });
 
-  it("알려진 한계: recordedAt은 createdAt으로 근사하고 durationSeconds는 0이다", () => {
+  it("알려진 한계: recordedAt은 createdAt으로 근사한다", () => {
     const note = apiPublicNoteSchema.parse(fixturePublicNote({ createdAt: "2026-07-25T01:00:00.000Z" }));
     const summary = mapApiNoteToSummary(note);
     expect(summary.recordedAt).toBe("2026-07-25T01:00:00.000Z");
-    expect(summary.durationSeconds).toBe(0);
+  });
+
+  it("durationSeconds를 API 응답값 그대로 전달한다", () => {
+    const note = apiPublicNoteSchema.parse(fixturePublicNote({ durationSeconds: 342 }));
+    expect(mapApiNoteToSummary(note).durationSeconds).toBe(342);
+  });
+
+  it("durationSeconds가 null이면 0으로 대체한다", () => {
+    const note = apiPublicNoteSchema.parse(fixturePublicNote({ durationSeconds: null }));
+    expect(mapApiNoteToSummary(note).durationSeconds).toBe(0);
   });
 });
 

@@ -11,6 +11,7 @@ function fixturePublicNote(overrides: Partial<Record<string, unknown>> = {}) {
     keyPoints: [],
     actionItems: [],
     contentType: "meeting",
+    durationSeconds: 60,
     notionUrl: null,
     error: null,
     createdAt: "2026-07-25T00:00:00.000Z",

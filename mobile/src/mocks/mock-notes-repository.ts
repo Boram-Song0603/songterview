@@ -1,6 +1,6 @@
 import type { NotesRepository } from "../services/notes-repository";
 import type { NoteDetail, NoteSummary } from "../types/note";
-import { MOCK_NOTES, findMockNoteById } from "./mock-notes-data";
+import { MOCK_NOTES, findMockNoteById, removeMockNote } from "./mock-notes-data";
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -22,6 +22,11 @@ class MockNotesRepository implements NotesRepository {
   async get(id: string): Promise<NoteDetail | null> {
     await delay(400);
     return findMockNoteById(id) ?? null;
+  }
+
+  async remove(id: string): Promise<void> {
+    await delay(300);
+    removeMockNote(id);
   }
 }
 

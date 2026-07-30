@@ -329,6 +329,20 @@ export async function createMeetingNotePage(
   }
 }
 
+/**
+ * 노트 삭제 시 Notion 페이지를 완전 삭제하지 않고 archive(휴지통)한다 — 실수로 지운 회의록도
+ * Notion 쪽에서 복구할 여지를 남겨둔다. 이미 archived된 페이지에 다시 호출해도(재시도) Notion
+ * API가 그대로 성공을 반환하므로 별도 확인 없이 안전하게 반복 호출할 수 있다.
+ */
+export async function archiveMeetingNotePage(pageId: string): Promise<void> {
+  const notion = getClient();
+  try {
+    await notion.pages.update({ page_id: pageId, archived: true });
+  } catch (err) {
+    throw toGuidanceError(err);
+  }
+}
+
 /** 전체 전사문을 토글 블록으로 만들어 페이지에 붙인다. 청크가 많으면 배치로 나눠 append한다. */
 async function appendTranscriptToggle(pageId: string, transcript: string): Promise<void> {
   const notion = getClient();

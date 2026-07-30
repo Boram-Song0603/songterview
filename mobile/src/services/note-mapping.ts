@@ -40,6 +40,7 @@ export const apiPublicNoteSchema = z.object({
   keyPoints: z.array(z.string()),
   actionItems: z.array(apiActionItemSchema),
   contentType: z.string().nullable(),
+  durationSeconds: z.number().nullable(),
   notionUrl: z.string().nullable(),
   error: apiNoteErrorSchema,
   createdAt: z.string(),
@@ -79,12 +80,12 @@ function toTitle(note: ApiPublicNote): string {
 }
 
 /**
- * 알려진 한계: backend의 공개 GET 응답(PublicNote)에는 아직 recordedAt/durationSeconds/
- * 전사문 원문이 없다(backend/lib/note-view.ts 참고). 이번 작업은 backend를 수정하지 않는
- * 범위이므로, recordedAt은 createdAt으로 근사하고 durationSeconds는 0으로, transcript는
- * 빈 문자열로 매핑한다(상세 화면은 빈 문자열을 "아직 전사문이 없어요"로 자연스럽게 표시한다).
+ * 알려진 한계: backend의 공개 GET 응답(PublicNote)에는 아직 recordedAt/전사문 원문이 없다
+ * (backend/lib/note-view.ts 참고). recordedAt은 createdAt으로 근사하고, transcript는 빈
+ * 문자열로 매핑한다(상세 화면은 빈 문자열을 "아직 전사문이 없어요"로 자연스럽게 표시한다).
  * decisions/wikiExportStatus도 backend가 아직 생성하지 않는 필드라 항상 빈 값/"not_planned"로
- * 둔다. 실제 값이 필요해지면 backend PublicNote에 필드를 추가하는 별도 작업이 필요하다.
+ * 둔다. durationSeconds는 backend가 이제 실제 값을 반환하므로(note.durationSeconds) 그대로
+ * 쓰고, 값이 없는 과거 데이터에서만 0으로 대체한다.
  */
 export function mapApiNoteToSummary(note: ApiPublicNote): NoteSummary {
   return {
@@ -92,7 +93,7 @@ export function mapApiNoteToSummary(note: ApiPublicNote): NoteSummary {
     title: toTitle(note),
     recordedAt: note.createdAt,
     contentType: toRecordingType(note.contentType),
-    durationSeconds: 0,
+    durationSeconds: note.durationSeconds ?? 0,
     status: STATUS_MAP[note.status],
   };
 }

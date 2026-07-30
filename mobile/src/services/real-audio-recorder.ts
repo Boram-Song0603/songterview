@@ -54,6 +54,13 @@ class RealAudioRecorder implements AudioRecorderHandle {
   // 중복 start/stop 호출 방지
   private starting = false;
   private stopping = false;
+  /**
+   * stop() 호출 직전에 캡처한 최종 녹음 시간(초). expo-audio의 네이티브 stop() 구현은 정확한
+   * 길이를 계산한 직후 내부 카운터를 reset하므로, stop()이 끝난 뒤 recorder.currentTime을 다시
+   * 읽으면 0에 가까운 값이 나온다(실측: 실제 기기 녹음이 전부 DB에 1초로 저장되던 원인). 그래서
+   * stop()을 호출하기 전에 미리 읽어 캐시해두고, 이후에는 이 값만 재사용한다.
+   */
+  private finalDurationSeconds: number | null = null;
 
   private emit(): void {
     this.listeners.forEach((listener) => listener());
@@ -115,18 +122,22 @@ class RealAudioRecorder implements AudioRecorderHandle {
 
   async stop(): Promise<AudioRecorderResult> {
     if (this.status === "stopped") {
-      return { durationSeconds: Math.round(this.recorder.currentTime), fileUri: this.recorder.uri };
+      return { durationSeconds: this.finalDurationSeconds ?? 0, fileUri: this.recorder.uri };
     }
     if (this.stopping) {
-      return { durationSeconds: Math.round(this.recorder.currentTime), fileUri: this.recorder.uri };
+      return { durationSeconds: this.finalDurationSeconds ?? 0, fileUri: this.recorder.uri };
     }
     this.stopping = true;
+    // 정지되기 전(recording 또는 paused) 상태에서 미리 최종 시간을 읽는다 — pause 중이었다면
+    // currentTime은 이미 pause 시점 값에 멈춰 있으므로 그대로 최종 시간이 된다.
+    const capturedSeconds = Math.round(this.recorder.currentTime);
     try {
       await this.recorder.stop();
       this.status = "stopped";
       this.stopTicking();
+      this.finalDurationSeconds = capturedSeconds;
       const result: AudioRecorderResult = {
-        durationSeconds: Math.round(this.recorder.currentTime),
+        durationSeconds: capturedSeconds,
         fileUri: this.recorder.uri,
       };
       this.emit();

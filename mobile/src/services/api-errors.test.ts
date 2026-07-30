@@ -39,6 +39,11 @@ describe("describeRepositoryError", () => {
     expect(result.kind).toBe("not-found");
   });
 
+  it("CONFLICT -> 재시도 불가(예: 처리 중인 노트 삭제 시도)", () => {
+    const result = describeRepositoryError(new ApiClientError("CONFLICT", "무시됨"));
+    expect(result.showRetry).toBe(false);
+  });
+
   it("ApiClientError가 아닌 값은 기본 오류로 처리한다", () => {
     const result = describeRepositoryError(new Error("일반 오류"));
     expect(result.kind).toBe("unknown");

@@ -161,3 +161,10 @@ export function addMockNote(note: NoteDetail): void {
   }
   MOCK_NOTES.unshift(note);
 }
+
+/** Mock 데이터 소스에서 회의록 삭제 UI를 검증하기 위한 카운터파트. 없는 id는 조용히 무시한다
+ * (실제 API도 반복 삭제 요청에 안전해야 하므로 동일하게 동작시킨다). */
+export function removeMockNote(id: string): void {
+  const index = MOCK_NOTES.findIndex((note) => note.id === id);
+  if (index >= 0) MOCK_NOTES.splice(index, 1);
+}

@@ -147,3 +147,59 @@ export async function apiPost<T>(
 ): Promise<T> {
   return apiRequest(path, { method: "POST", body }, parse, signal);
 }
+
+/** DELETE 전용 — 성공 응답에 body가 없다(204). apiRequest는 성공 시 항상 JSON 파싱을
+ * 시도하므로 재사용하지 않고, 인증/타임아웃/오류 매핑만 동일하게 따로 둔다. */
+export async function apiDelete(path: string, signal?: AbortSignal): Promise<void> {
+  const token = requireDevToken();
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  const onExternalAbort = () => controller.abort();
+  if (signal) {
+    if (signal.aborted) controller.abort();
+    else signal.addEventListener("abort", onExternalAbort);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) {
+      throw new ApiClientError("NETWORK", "요청이 취소됐어요.", { retryable: false });
+    }
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new ApiClientError("TIMEOUT", "서버 응답이 지연되고 있어요.");
+    }
+    throw new ApiClientError("NETWORK", "네트워크 연결을 확인해주세요.");
+  } finally {
+    clearTimeout(timeoutId);
+    if (signal) signal.removeEventListener("abort", onExternalAbort);
+  }
+
+  if (response.ok) return;
+
+  const serverMessage = await parseErrorBody(response);
+  if (response.status === 401) {
+    throw new ApiClientError("AUTH_INVALID", serverMessage ?? "인증에 실패했어요.", { status: 401, retryable: false });
+  }
+  if (response.status === 404) {
+    throw new ApiClientError("NOT_FOUND", serverMessage ?? "요청한 항목을 찾을 수 없어요.", {
+      status: 404,
+      retryable: false,
+    });
+  }
+  if (response.status === 409) {
+    throw new ApiClientError("CONFLICT", serverMessage ?? "지금은 삭제할 수 없어요.", { status: 409, retryable: false });
+  }
+  if (response.status >= 500) {
+    throw new ApiClientError("SERVER", serverMessage ?? "서버에 문제가 발생했어요.", { status: response.status });
+  }
+  throw new ApiClientError("UNKNOWN", serverMessage ?? `요청이 실패했어요. (${response.status})`, {
+    status: response.status,
+  });
+}

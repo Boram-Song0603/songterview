@@ -9,4 +9,6 @@ import type { NoteDetail, NoteSummary } from "../types/note";
 export interface NotesRepository {
   list(): Promise<NoteSummary[]>;
   get(id: string): Promise<NoteDetail | null>;
+  /** done/error 상태의 노트를 삭제한다. 처리 중인 노트에 대한 차단은 화면/backend가 담당한다. */
+  remove(id: string): Promise<void>;
 }

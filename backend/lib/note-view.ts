@@ -12,6 +12,7 @@ export type PublicNote = {
   keyPoints: string[];
   actionItems: { task: string; owner: string | null; dueDate: string | null }[];
   contentType: string | null;
+  durationSeconds: number | null;
   notionUrl: string | null;
   error: {
     stage: string | null;
@@ -33,6 +34,7 @@ export function toPublicNote(note: Note): PublicNote {
     keyPoints: note.keyPoints ?? [],
     actionItems: note.actionItems ?? [],
     contentType: note.contentType,
+    durationSeconds: note.durationSeconds,
     notionUrl: note.notionUrl,
     error:
       note.status === "error"

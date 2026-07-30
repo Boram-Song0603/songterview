@@ -128,3 +128,10 @@ export async function markError(id: string, err: AppError): Promise<Note> {
 export async function markDone(id: string, patch: Partial<NewNote> = {}): Promise<Note> {
   return update(id, { ...patch, status: "done", completedAt: new Date() });
 }
+
+/** Notion archive/R2 삭제가 모두 끝난 뒤에만 호출해야 한다(호출자 책임 — 이 함수 자체는 Neon
+ * row 삭제만 담당). 이미 지워진 id를 다시 호출해도 영향 없이 조용히 끝난다(0 rows affected). */
+export async function remove(id: string): Promise<void> {
+  const db = getDb();
+  await db.delete(notes).where(eq(notes.id, id));
+}

@@ -1,9 +1,15 @@
 import type { NotesRepository } from "./notes-repository";
-import { apiGet, ApiClientError } from "./api-client";
+import { apiDelete, apiGet, ApiClientError } from "./api-client";
 import { apiNotesListResponseSchema, apiPublicNoteSchema, mapApiNoteToDetail, mapApiNoteToSummary } from "./note-mapping";
 import type { NoteDetail, NoteSummary } from "../types/note";
 
 const NOTES_LIST_LIMIT = 20;
+
+/** `DELETE /api/notes/:id` — done/error 상태의 노트만 삭제할 수 있다(backend가 그 외 상태는
+ * 409로 거부한다). 반복 호출해도 두 번째부터는 404(ApiClientError NOT_FOUND)만 던진다. */
+export async function deleteNote(id: string): Promise<void> {
+  await apiDelete(`/api/notes/${encodeURIComponent(id)}`);
+}
 
 class ApiNotesRepository implements NotesRepository {
   async list(): Promise<NoteSummary[]> {
@@ -23,6 +29,10 @@ class ApiNotesRepository implements NotesRepository {
       }
       throw err;
     }
+  }
+
+  async remove(id: string): Promise<void> {
+    await deleteNote(id);
   }
 }
 

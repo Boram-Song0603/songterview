@@ -68,6 +68,15 @@ export function describeRepositoryError(error: unknown): RepositoryErrorDescript
           description: "삭제되었거나 잘못된 항목일 수 있어요.",
           showRetry: false,
         };
+      case "CONFLICT":
+        // 삭제 API가 처리 중인 노트를 409로 거부하는 경우 등. 상태가 바뀔 때까지 재시도해도
+        // 소용없으므로 재시도 버튼은 보여주지 않는다.
+        return {
+          kind: "unknown",
+          title: "지금은 처리할 수 없어요",
+          description: "처리가 끝난 뒤 다시 시도해주세요.",
+          showRetry: false,
+        };
       case "SERVER":
         return {
           kind: "server",

@@ -168,4 +168,38 @@ describe("processMeetingWorkflow — 실패 처리(FatalError/RetryableError)", 
     await expect(processMeetingWorkflow(NOTE_ID)).rejects.toThrow(/TRANSCRIPTION_FAILED/);
     expect(notesRepo.markError).toHaveBeenCalledTimes(1);
   });
+
+  it("빈 transcript로 인한 TRANSCRIPTION_FAILED(retryable:false)는 첫 시도(attempt:1)에도 즉시 markError를 기록하고 FatalError를 던진다", async () => {
+    // 위 "재시도 가능한 AppError는 재시도 여지가 남아있으면..." 테스트와 대조된다 — 그 테스트는
+    // 동일한 attempt:1(maxRetries=3보다 훨씬 이전)인데도 retryable:true라 markError 없이 재시도만
+    // 유도했다. retryable:false(services/transcribe-audio.ts의 빈 transcript 가드)면 시도 횟수와
+    // 무관하게 첫 시도부터 즉시 최종 실패로 기록된다 — handleStepFailure의
+    // `!appError.retryable || isFinalAttempt` 분기 중 앞쪽 조건만으로 성립한다.
+    //
+    // 다만 이 단위 테스트는 transcribeNoteAudio를 통째로 모킹하므로, 실제로 Vercel Workflow SDK가
+    // FatalError를 받고 이 스텝을 다시 실행하지 않는지(durable 재실행 자체)는 이 테스트 범위 밖이며
+    // 파일 상단 주석대로 로컬/Vercel 배포로만 최종 확인 가능하다. 여기서 검증하는 것은 "빈
+    // transcript 오류가 RetryableError가 아니라 FatalError 경로를 타는가"라는, 이 코드 수준에서
+    // 확인 가능한 신호다.
+    vi.mocked(getStepMetadata).mockReturnValue({ attempt: 1 } as never);
+    vi.mocked(transcribeNoteAudio).mockRejectedValue(
+      new AppError({
+        code: "TRANSCRIPTION_FAILED",
+        message: "전사 결과가 비어 있습니다.",
+        stage: "transcribing",
+        retryable: false,
+      })
+    );
+
+    await expect(processMeetingWorkflow(NOTE_ID)).rejects.toThrow(/TRANSCRIPTION_FAILED/);
+
+    expect(notesRepo.markError).toHaveBeenCalledTimes(1);
+    const [, recordedError] = vi.mocked(notesRepo.markError).mock.calls[0]!;
+    expect(recordedError.code).toBe("TRANSCRIPTION_FAILED");
+    expect(recordedError.retryable).toBe(false);
+    // 이번 워크플로 실행 안에서 전사 함수가 한 번만 호출됐다 — 같은 실행 내에서 스스로 재호출하지
+    // 않는다(재시도가 일어난다면 durable 재실행을 통해 processMeetingWorkflow 자체가 다시
+    // 호출되는 형태이지, 이 한 번의 실행 안에서 반복 호출되는 구조가 아니다).
+    expect(transcribeNoteAudio).toHaveBeenCalledTimes(1);
+  });
 });

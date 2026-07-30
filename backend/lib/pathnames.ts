@@ -27,6 +27,12 @@ export function buildTranscriptPathname(noteId: string): string {
   return `transcripts/${noteId}/full.txt`;
 }
 
+/** 발화자 diarization 구조화 원본(diarized.json) 경로. noteId로부터 결정적으로 계산되므로
+ * 별도 DB 컬럼에 저장할 필요가 없다. */
+export function buildDiarizedJsonPathname(noteId: string): string {
+  return `transcripts/${noteId}/diarized.json`;
+}
+
 /** pathname이 정확히 이 noteId의 표준 오디오 경로 형식인지 확인한다 (임의 경로 주입 방지). */
 export function isValidAudioPathname(noteId: string, pathname: string): boolean {
   const match = AUDIO_PATHNAME_PATTERN.exec(pathname);

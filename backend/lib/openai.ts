@@ -3,6 +3,7 @@ import path from "node:path";
 import OpenAI, { toFile } from "openai";
 import { zodTextFormat } from "openai/helpers/zod";
 import { z } from "zod";
+import { DIARIZE_TRANSCRIBE_MODEL, diarizedTranscriptionSchema, type DiarizedSegment } from "./diarization";
 import { loadOpenAIEnv } from "./env";
 
 let client: OpenAI | null = null;
@@ -73,12 +74,23 @@ export function fixM4aContainerBrandIfNeeded(
   return { buffer: patched, fixed: true, originalBrand };
 }
 
+/**
+ * `gpt-4o-transcribe-diarize` + `response_format: "diarized_json"`으로 실제 화자 구분에
+ * 성공했는지를 나타낸다. openai SDK(6.49.0)는 diarized_json 응답을 `TranscriptionDiarized`로
+ * 좁혀주는 타입 오버로드가 없어(항상 `Transcription`으로 추론됨) 런타임에 zod로 직접 검증한
+ * 결과다 — 모델이 diarize가 아니거나, 응답에 segments가 없거나 비어 있으면 `applied: false`.
+ */
+export type DiarizationOutcome =
+  | { applied: true; duration: number; segments: DiarizedSegment[] }
+  | { applied: false; reason: string };
+
 export type TranscribeResult = {
   text: string;
   fileSizeBytes: number;
   model: string;
   containerBrandFixed: boolean;
   originalContainerBrand: string | null;
+  diarization: DiarizationOutcome;
 };
 
 export class UnsupportedAudioFileError extends Error {}
@@ -131,16 +143,43 @@ export async function transcribeAudioBuffer(
     const uploadFile = await toFile(patchedBuffer, fileName, {
       type: CONTENT_TYPE_BY_EXTENSION[ext],
     });
-    const transcription = await openai.audio.transcriptions.create({
+
+    const isDiarizeModel = env.OPENAI_TRANSCRIBE_MODEL === DIARIZE_TRANSCRIBE_MODEL;
+    const requestParams: OpenAI.Audio.Transcriptions.TranscriptionCreateParamsNonStreaming = {
       file: uploadFile,
       model: env.OPENAI_TRANSCRIBE_MODEL,
-    });
+    };
+    if (isDiarizeModel) {
+      // "diarized_json"이어야 화자 annotation을 받는다. chunking_strategy는 30초 초과 입력에서
+      // gpt-4o-transcribe-diarize 사용 시 필수라 항상 켠다(짧은 오디오에도 무해하다).
+      // prompt/timestamp_granularities/include(logprobs)는 diarize 모델에서 지원되지 않는데,
+      // 기존 코드도 애초에 이 옵션들을 쓰지 않았으므로 조건부로 뺄 것 자체가 없다.
+      requestParams.response_format = "diarized_json";
+      requestParams.chunking_strategy = "auto";
+    }
+
+    // 전사 API는 이 한 번만 호출한다 — 화자 구분 실패 시에도 whisper-1 등으로 재호출하지 않는다
+    // (아래 diarization 판정은 이미 받은 응답을 재해석할 뿐, 추가 API 호출을 하지 않는다).
+    const transcription = await openai.audio.transcriptions.create(requestParams);
+
+    let diarization: DiarizationOutcome;
+    if (!isDiarizeModel) {
+      diarization = { applied: false, reason: "model_not_diarize" };
+    } else {
+      const parsed = diarizedTranscriptionSchema.safeParse(transcription);
+      diarization =
+        parsed.success && parsed.data.segments.length > 0
+          ? { applied: true, duration: parsed.data.duration, segments: parsed.data.segments }
+          : { applied: false, reason: "segments_missing" };
+    }
+
     return {
       text: transcription.text,
       fileSizeBytes: buffer.byteLength,
       model: env.OPENAI_TRANSCRIBE_MODEL,
       containerBrandFixed: fixed,
       originalContainerBrand: originalBrand,
+      diarization,
     };
   } catch (err) {
     if (err instanceof OpenAI.APIError) {

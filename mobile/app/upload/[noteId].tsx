@@ -63,8 +63,13 @@ type TimelineProps = {
   stage: ProcessingStage;
   error: ProcessingError | null;
   isOffline: boolean;
+  /** 서버 처리 실패가 아니라, 상태 조회(GET /api/notes/:id)만 일시적으로 안 되는 상태다.
+   * stage는 마지막으로 확인된 값을 그대로 보여주고, 이 값이 true인 동안 별도 안내를 덧붙인다. */
+  connectionIssue: boolean;
   completedStages: ProcessingStage[];
   onRetry: () => void;
+  /** "다시 확인" 버튼 — GET /api/notes/:id 조회만 즉시 다시 시도한다(재처리 아님). */
+  onCheckNow: () => void;
   onViewNote: () => void;
   isRetrying: boolean;
 };
@@ -78,8 +83,10 @@ function ProcessingTimelineView({
   stage,
   error,
   isOffline,
+  connectionIssue,
   completedStages,
   onRetry,
+  onCheckNow,
   onViewNote,
   isRetrying,
 }: TimelineProps) {
@@ -161,6 +168,24 @@ function ProcessingTimelineView({
         </View>
       )}
 
+      {stage !== "error" && connectionIssue ? (
+        <View style={styles.section}>
+          <View
+            style={[styles.connectionBanner, { backgroundColor: colors.warningSurface }]}
+            accessibilityRole="alert"
+            accessibilityLabel="처리 상태를 다시 확인하고 있어요"
+          >
+            <Text style={[styles.connectionTitle, { color: colors.warning }]}>처리 상태를 다시 확인하고 있어요</Text>
+            <Text style={[styles.connectionDescription, { color: colors.text }]}>
+              서버의 전사·요약 작업은 계속 진행될 수 있습니다.{"\n"}네트워크가 연결되면 자동으로 다시 확인합니다.
+            </Text>
+            <View style={styles.action}>
+              <PrimaryButton label="다시 확인" onPress={onCheckNow} variant="secondary" fullWidth={false} />
+            </View>
+          </View>
+        </View>
+      ) : null}
+
       {stage === "error" && error ? (
         <View style={styles.section}>
           <ErrorState
@@ -197,7 +222,7 @@ function RealUploadStatusView({
 }) {
   const router = useRouter();
   const [isRetrying, setIsRetrying] = useState(false);
-  const { state, retry } = useRealProcessingRun({ noteId, fileUri, recordedAt, durationSeconds });
+  const { state, retry, checkNow } = useRealProcessingRun({ noteId, fileUri, recordedAt, durationSeconds });
 
   const handleRetry = async () => {
     if (isRetrying) return; // 연속 탭 방지
@@ -220,8 +245,10 @@ function RealUploadStatusView({
       stage={state.stage}
       error={state.error}
       isOffline={state.isOffline}
+      connectionIssue={state.connectionIssue}
       completedStages={state.completedStages}
       onRetry={handleRetry}
+      onCheckNow={checkNow}
       onViewNote={handleViewNote}
       isRetrying={isRetrying}
     />
@@ -257,8 +284,10 @@ function MockUploadStatusView({
         stage={state.stage}
         error={state.error}
         isOffline={state.isOffline}
+        connectionIssue={false}
         completedStages={state.completedStages}
         onRetry={retry}
+        onCheckNow={() => {}}
         onViewNote={handleViewNote}
         isRetrying={false}
       />
@@ -328,6 +357,10 @@ const styles = StyleSheet.create({
   timelineLabel: { fontSize: 15, fontWeight: "600" },
   timelineDescription: { fontSize: 12, lineHeight: 16 },
   section: { marginTop: 24, gap: 12 },
+  connectionBanner: { borderRadius: 14, padding: 20, alignItems: "center", gap: 8 },
+  connectionTitle: { fontSize: 15, fontWeight: "700", textAlign: "center" },
+  connectionDescription: { fontSize: 13, textAlign: "center", lineHeight: 18 },
+  action: { marginTop: 8 },
   devPanel: { marginTop: 32, borderWidth: StyleSheet.hairlineWidth, borderRadius: 12, padding: 12, gap: 8 },
   devLabel: { fontSize: 11, fontWeight: "700", textTransform: "uppercase", letterSpacing: 0.5 },
   devButtons: { flexDirection: "row", flexWrap: "wrap", gap: 8 },

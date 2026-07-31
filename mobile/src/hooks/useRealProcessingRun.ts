@@ -23,6 +23,10 @@ export type RealProcessingRunState = {
   stage: ProcessingStage;
   error: ProcessingError | null;
   isOffline: boolean;
+  /** 서버 상태 조회(GET /api/notes/:id)가 일시적으로 안 되고 있다는 뜻일 뿐, 서버 처리 자체가
+   * 실패했다는 뜻이 아니다. stage는 마지막으로 확인된 값을 그대로 유지하고, 이 값만 true가 된다
+   * (useProcessingPoll.ts의 "connection-error"에 대응). */
+  connectionIssue: boolean;
   /** 실제로 지나온 단계만 담는다 — backend 공개 API가 completedStages를 반환하지 않으므로,
    * status의 진행 순서(PROCESSING_STAGE_ORDER)에서만 파생한다(임의로 완료 처리하지 않음). */
   completedStages: ProcessingStage[];
@@ -41,13 +45,17 @@ function toProcessingError(err: RecordingFlowError): ProcessingError {
 }
 
 /**
- * 실제 마이크 녹음 결과를 업로드하고 처리를 시작·폴링하는 훅. `useMockProcessingRun`과 같은
- * `{ state, retry }` 형태를 반환해 업로드 화면(app/upload/[noteId].tsx)이 데이터 소스에 따라
- * 두 훅 중 하나만 갈아 끼우면 되게 했다.
+ * 실제 마이크 녹음 결과를 업로드하고 처리를 시작·폴링하는 훅. `useMockProcessingRun`과 비슷하게
+ * `{ state, retry }`를 반환하되, 화면의 "다시 확인" 버튼을 위한 `checkNow`도 함께 반환한다.
  *
  * 단계: 파일 확인 -> 업로드(presign+PUT) -> 처리 시작(POST /api/process) -> 폴링
  * (GET /api/notes/:id). 처리 시작 요청이 성공적으로 서버에 받아들여진 뒤에만 로컬 파일을
  * 지운다(요구사항 4번) — 그 전에 실패하면 파일을 그대로 남겨 재시도할 수 있게 한다.
+ *
+ * 폴링(useProcessingPoll)이 "서버 상태 조회 자체가 안 되는 상태"(connection-error)를 보고하면
+ * `state.stage`는 마지막으로 확인된 값을 그대로 유지하고 `state.connectionIssue`만 켠다 — 단순
+ * 조회 실패를 실제 처리 실패(stage:"error")로 승격시키지 않는다. 서버가 실제로 note.status:
+ * "error"를 반환했을 때만(poll.kind === "note-error") stage를 "error"로 바꾼다.
  */
 export function useRealProcessingRun(input: RealProcessingRunInput) {
   const { noteId, fileUri, recordedAt, durationSeconds } = input;
@@ -56,13 +64,14 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
     stage: "uploading",
     error: null,
     isOffline: false,
+    connectionIssue: false,
     completedStages: [],
     note: null,
   });
   const [pollingNoteId, setPollingNoteId] = useState<string | null>(null);
   const runIdRef = useRef(0);
 
-  const poll = useProcessingPoll(pollingNoteId);
+  const { state: poll, pollNow } = useProcessingPoll(pollingNoteId);
 
   const failWith = useCallback((err: unknown, fallbackStage: "upload" | "process") => {
     const flowError =
@@ -71,6 +80,7 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
       ...prev,
       stage: "error",
       isOffline: false,
+      connectionIssue: false,
       error: toProcessingError(flowError),
     }));
   }, []);
@@ -80,7 +90,14 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
     const myRunId = runIdRef.current;
 
     setPollingNoteId(null);
-    setState({ stage: "uploading", error: null, isOffline: false, completedStages: [], note: null });
+    setState({
+      stage: "uploading",
+      error: null,
+      isOffline: false,
+      connectionIssue: false,
+      completedStages: [],
+      note: null,
+    });
 
     if (!fileUri) {
       failWith(new RecordingFlowError("file", "녹음 파일을 찾을 수 없어요.", false), "upload");
@@ -142,11 +159,17 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
 
     const note = mapApiNoteToDetail(result.note);
     if (note.status === "error") {
-      setState((prev) => ({ ...prev, stage: "error", note, error: note.error }));
+      setState((prev) => ({ ...prev, stage: "error", connectionIssue: false, note, error: note.error }));
       return;
     }
     if (note.status === "done") {
-      setState((prev) => ({ ...prev, stage: "done", completedStages: PROCESSING_STAGE_ORDER, note }));
+      setState((prev) => ({
+        ...prev,
+        stage: "done",
+        connectionIssue: false,
+        completedStages: PROCESSING_STAGE_ORDER,
+        note,
+      }));
       return;
     }
     // done/error가 아니면(드묾 — 이미 존재하던 노트를 그대로 반환한 경우) 폴링으로 이어간다.
@@ -169,21 +192,40 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
       if (poll.kind === "polling") {
         const note = poll.note;
         if (!note) return;
-        setState((prev) => ({ ...prev, stage: note.status, completedStages: completedStagesBefore(note.status), note }));
+        setState((prev) => ({
+          ...prev,
+          stage: note.status,
+          connectionIssue: false,
+          completedStages: completedStagesBefore(note.status),
+          note,
+        }));
+        return;
+      }
+      if (poll.kind === "connection-error") {
+        // 서버 상태 조회만 일시적으로 안 되는 상태 — stage/completedStages는 마지막으로 확인된
+        // 값을 그대로 두고 connectionIssue만 켠다. 실제 처리 실패로 바꾸지 않는다.
+        setState((prev) => ({ ...prev, connectionIssue: true, note: poll.note ?? prev.note }));
         return;
       }
       if (poll.kind === "done") {
-        setState((prev) => ({ ...prev, stage: "done", completedStages: PROCESSING_STAGE_ORDER, note: poll.note }));
+        setState((prev) => ({
+          ...prev,
+          stage: "done",
+          connectionIssue: false,
+          completedStages: PROCESSING_STAGE_ORDER,
+          note: poll.note,
+        }));
         return;
       }
       if (poll.kind === "note-error") {
-        setState((prev) => ({ ...prev, stage: "error", note: poll.note, error: poll.note.error }));
+        setState((prev) => ({ ...prev, stage: "error", connectionIssue: false, note: poll.note, error: poll.note.error }));
         return;
       }
       if (poll.kind === "timeout") {
         setState((prev) => ({
           ...prev,
           stage: "error",
+          connectionIssue: false,
           error: {
             code: "PROCESSING_TIMEOUT",
             message: "처리 시간이 너무 오래 걸리고 있어요. 나중에 다시 확인해주세요.",
@@ -193,11 +235,17 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
         return;
       }
       if (poll.kind === "failed") {
-        setState((prev) => ({ ...prev, stage: "error", error: toProcessingError(poll.error) }));
+        setState((prev) => ({ ...prev, stage: "error", connectionIssue: false, error: toProcessingError(poll.error) }));
       }
     }, 0);
     return () => clearTimeout(timer);
   }, [poll, pollingNoteId]);
+
+  /** 화면의 "다시 확인" 버튼 전용 — `GET /api/notes/:id` 조회만 즉시 한 번 더 트리거한다.
+   * `/api/process`나 `/retry`는 절대 호출하지 않는다(connection-error는 재처리 대상이 아니다). */
+  const checkNow = useCallback(() => {
+    pollNow();
+  }, [pollNow]);
 
   /** 실패 지점에 따라 다르게 재시도한다 — 업로드/처리 시작 실패면 처음부터, 이미 서버에 노트가
    * 생성된 뒤 처리 자체가 실패(note-error/timeout)했다면 `POST /api/notes/:id/retry`로 이어서
@@ -222,11 +270,17 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
       }
       const note = mapApiNoteToDetail(result.note);
       if (note.status === "done") {
-        setState((prev) => ({ ...prev, stage: "done", completedStages: PROCESSING_STAGE_ORDER, note }));
+        setState((prev) => ({
+          ...prev,
+          stage: "done",
+          connectionIssue: false,
+          completedStages: PROCESSING_STAGE_ORDER,
+          note,
+        }));
         return;
       }
       if (note.status === "error") {
-        setState((prev) => ({ ...prev, stage: "error", note, error: note.error }));
+        setState((prev) => ({ ...prev, stage: "error", connectionIssue: false, note, error: note.error }));
         return;
       }
       setPollingNoteId(note.id);
@@ -236,5 +290,5 @@ export function useRealProcessingRun(input: RealProcessingRunInput) {
     }
   }, [state.note, runUploadAndProcess, failWith]);
 
-  return { state, retry };
+  return { state, retry, checkNow };
 }
